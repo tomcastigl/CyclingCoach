@@ -42,7 +42,9 @@ data/external/
 config/.env
 *.pem
 *.key
-config/
+config/*
+!config/athlete.yaml
+!config/athlete.example.yaml
 
 # Logs
 logs/

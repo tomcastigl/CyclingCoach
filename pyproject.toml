@@ -7,19 +7,20 @@ name = "cyclingcoach"
 version = "0.1.0"
 description = "An intelligent cycling coach assistant that uses Strava data"
 readme = "README.md"
-requires-python = ">=3.7"
+requires-python = ">=3.10"
 license = {text = "MIT"}
 authors = [
     {name = "CyclingCoach Team", email = "example@example.com"}
 ]
 
 dependencies = [
-    "requests==2.31.0",
-    "python-dotenv==1.0.0",
-    "numpy==1.24.3",
-    "pandas==2.0.3",
-    "plotly==5.15.0",
-    "click==8.1.7",
+    "requests>=2.31",
+    "python-dotenv>=1.0",
+    "numpy>=1.26",
+    "pandas>=2.1",
+    "plotly>=5.18",
+    "click>=8.1",
+    "pyyaml>=6.0",
 ]
 
 [project.optional-dependencies]
@@ -40,7 +41,7 @@ src = ["*.json", "*.md"]
 
 [tool.black]
 line-length = 88
-target-version = ["py37"]
+target-version = ["py310"]
 
 [tool.isort]
 profile = "black"

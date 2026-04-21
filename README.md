@@ -1,108 +1,69 @@
 # CyclingCoach
 
-**CyclingCoach** is an open-source tool for cyclists who want to analyze their Strava data, visualize their rides, and track their training progress—all with full control and privacy. It generates beautiful, interactive dashboards and supports user-defined heart rate and power zones.
+Analyze your Strava rides and assess your training — read-only, local, no data leaves your machine other than Strava GETs.
 
----
+**Scope of Strava access:** `activity:read_all` only. The code never creates, updates, or deletes anything on your Strava account.
 
-## 🚴‍♂️ Features
-- **Strava Integration**: Fetch and analyze your activities directly from Strava.
-- **Interactive Dashboards**: Visualize heart rate, speed, altitude, route maps, and more.
-- **User-Specified Zones**: Personalize your heart rate and power zones in a simple YAML file.
-- **Training Load & Trends**: Track your training load and performance over time.
-- **Detailed & Basic Analysis**: Run quick summaries or deep-dive into each activity.
-- **Open Source & Extensible**: Easy to contribute, adapt, and extend.
+## What it does
 
----
+1. Pulls every ride since a chosen date (defaults to Jan 1 2025) with streams (HR/power/cadence/GPS) and laps (interval structure).
+2. Computes per-ride metrics: NP, IF, TSS, mean-max power curve, zone time, and classifies each ride into a workout type (threshold / VO2 / sweet-spot / endurance / mixed / etc.) from your lap structure.
+3. Builds progression: weekly volume + TSS, CTL / ATL / TSB (fitness / fatigue / form), month-by-month power curve.
+4. Writes a narrative **insights** report — what's going well, what's not, year-over-year comparison, consistency assessment (dark weeks count).
+5. (Optional) Generates a week-by-week training plan to a target race date.
 
-## 🚀 Quickstart
+## Quickstart
 
-### 1. Clone the repo
 ```sh
-git clone https://github.com/yourusername/CyclingCoach.git
-cd CyclingCoach
-```
-
-### 2. Install dependencies
-We recommend using a virtual environment:
-```sh
-python3 -m venv venv
-source venv/bin/activate
+python3 -m venv .venv && source .venv/bin/activate
 pip install -e .
+
+# 1. Create config/.env with your Strava app credentials:
+#    STRAVA_CLIENT_ID=...
+#    STRAVA_CLIENT_SECRET=...
+# then run OAuth (read-only scope):
+coach auth
+
+# 2. Edit config/athlete.yaml with FTP, max HR, weight, goals.
+
+# 3. Fetch + analyze
+coach fetch --since 2025-01-01
+coach insights          # narrative assessment to stdout
+coach report            # HTML dashboard at data/report/progression.html
+
+# Optional: re-estimate FTP from your work-laps
+coach estimate-ftp
+
+# Optional: generate a rule-based training plan to training_plan.md
+coach plan
 ```
 
-### 3. Authenticate with Strava
-Run the setup command and follow the prompts:
-```sh
-coach setup
-```
-This will guide you through authenticating with Strava and saving your API credentials.
+## Commands
 
----
+| Command | Purpose |
+|---|---|
+| `coach auth` | Strava OAuth flow, writes `config/.env` |
+| `coach fetch --since YYYY-MM-DD` | Pull activities + streams + laps into `data/` |
+| `coach analyze` | One-shot summary of cached data |
+| `coach insights` | Narrative findings (what's going well / not) |
+| `coach report` | Build HTML report at `data/report/progression.html` |
+| `coach estimate-ftp` | Re-estimate FTP from best work-lap + MMP |
+| `coach plan` | Deterministic rule-based training plan |
+| `coach all --since YYYY-MM-DD` | fetch → insights → report |
 
-## 🏁 Usage
+## Files
 
-### Fetch and analyze your rides
-- **Fetch activities:**
-  ```sh
-  coach fetch --days 30
-  ```
-- **Basic analysis:**
-  ```sh
-  coach basic --days 30
-  ```
-- **Detailed analysis (all rides):**
-  ```sh
-  coach detailed --all
-  ```
-- **Full workflow (fetch, basic, detailed):**
-  ```sh
-  coach all
-  ```
+| Path | Purpose |
+|---|---|
+| `config/athlete.yaml` | FTP, max HR, weight, goals, availability — edit this |
+| `config/.env` | Strava credentials (gitignored) |
+| `data/activities.json` | Cached activity metadata |
+| `data/streams/<id>.json` | Cached per-ride streams |
+| `data/laps/<id>.json` | Cached per-ride laps (interval structure) |
+| `data/report/progression.html` | Full dashboard |
+| `data/report/{weekly,load,workouts,rides,monthly_mmp}.csv` | Tabular outputs |
+| `training_plan.md` | Generated plan (if `coach plan` is run) |
 
-Results and visualizations are saved in the `data/figures/` and `data/figures/detailed/` folders.
+## How the plan generator works
 
----
-
-## 🛠️ Personalization: Your Zones
-
-You can define your own heart rate and power zones in `config/zones.yaml`:
-
-```yaml
-hr_zones:
-  - name: Z1
-    min: 0
-    max: 124
-  - name: Z2
-    min: 125
-    max: 144
-  - name: Z3
-    min: 145
-    max: 164
-  - name: Z4
-    min: 165
-    max: 172
-  - name: Z5
-    min: 173
-    max: 178
-  - name: Z6
-    min: 179
-    max: 185
-
-power_zones: []
-```
-
-Edit these values to match your personal training zones. The dashboard will use these for zone-based analysis and pie charts.
-
----
-
-## 📂 Outputs
-- **Summary plots**: `data/figures/`
-- **Detailed dashboards**: `data/figures/detailed/<activity_name>_<datetime>/dashboard.html`
-- **Raw and processed data**: `data/streams/`, `data/detailed/`
-
-Open the HTML dashboards in your browser for interactive exploration.
-
----
-
-
-**Happy riding and analyzing!** 
+Deterministic Python (see `src/plan.py`), not an LLM. Session templates (sweet-spot, threshold, over-unders, VO2, climb-specific, etc.) are picked by phase (`build → build2 → peak → taper → race`) based on weeks-to-race and rotation index. Wattage targets come from your FTP. Pros: reproducible, free. Cons: doesn't know context that a coach would. Treat it as a starting structure you edit, not gospel.

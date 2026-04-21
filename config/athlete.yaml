@@ -1,0 +1,43 @@
+## Athlete profile — edit to match reality.
+## FTP and max_hr are used everywhere (zones, TSS, plan targets).
+## FTP can be re-estimated from data with:  coach estimate-ftp
+
+athlete:
+  name: "Tom"
+  weight_kg: 75
+  ftp_watts: 220            # rough starting estimate; refine from data
+  max_hr: 194               # midpoint of 193-195
+  lthr: 178                 # lactate threshold HR (~92% of max); used for HR zones
+  resting_hr: 50            # best guess — adjust
+
+# Goals drive the training plan.
+goals:
+  # Primary A event — goal race
+  - name: "50km mixed climb/flat race"
+    kind: race
+    date: 2026-06-28        # end of June — adjust to your actual date
+    priority: A
+    distance_km: 50
+    elevation_m: 800        # adjust
+    notes: "Mixed climb + flat"
+  # Secondary goal — climb PR
+  - name: "30-min steep climb PR"
+    kind: climb_pr
+    date: 2026-06-14        # schedule ~2 weeks before race
+    priority: B
+    duration_min: 30
+    notes: "Steady hard, target sustained threshold-to-tempo effort"
+
+# Availability — drives plan volume and session lengths.
+availability:
+  weekly_hours_target: 5    # 4-6h typical; plan aims for ~5h
+  weekday_max_minutes: 60   # hard cap on Mon-Fri sessions
+  weekend_long_ride: true   # Saturday is the long ride by default
+  rest_days: ["Monday", "Friday"]
+  preferred_quality_days: ["Tuesday", "Thursday"]
+
+# Constraints / notes the planner respects.
+constraints:
+  no_training_before: null  # "07:00" if you want a minimum start time
+  injuries: []
+  notes: "Had power meter only from July 2025; earlier rides have HR only."

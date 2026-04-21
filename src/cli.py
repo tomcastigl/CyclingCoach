@@ -1,219 +1,142 @@
-"""
-Command Line Interface for CyclingCoach.
+"""CLI for CyclingCoach. READ-ONLY against Strava — never writes, updates, or
+deletes your activities. All operations are local aside from GET calls to
+Strava."""
+from __future__ import annotations
 
-This module provides a command-line interface to access
-the core functionality of the CyclingCoach application.
-"""
-
-import os
-import sys
 import json
+from datetime import datetime
 from pathlib import Path
+
 import click
 
-from src import strava_api, analyzer, detailed_activity
-from src.strava_auth import main as authenticate
-
-
-def setup_dirs():
-    """Create necessary directories if they don't exist"""
-    dirs = [
-        'data',
-        'data/detailed',
-        'data/streams',
-        'data/figures',
-        'data/figures/detailed',
-        'config'
-    ]
-    for dir_path in dirs:
-        os.makedirs(dir_path, exist_ok=True)
-    
-    click.echo("Directory structure created.")
-
-
-def check_auth():
-    """Check if authentication is configured"""
-    if not os.path.exists('config/.env'):
-        click.echo("Strava API credentials not found. Running authentication...")
-        authenticate()
-    else:
-        click.echo("Strava API credentials found.")
-        # Test the credentials
-        api = strava_api.StravaAPI()
-        if api.access_token:
-            click.echo("Authentication successful!")
-        else:
-            click.echo("Authentication failed. Please re-authenticate.")
-            authenticate()
+from .config import ATHLETE_YAML, load_athlete, primary_goal
+from .fetch import fetch_all
+from .insights import build_findings
+from .plan import build_plan, plan_to_markdown
+from .progression import build_ride_frame, ctl_atl_tsb, daily_tss, summarize
+from .report import build_report
+from .strava_auth import main as run_auth
+from .strava_client import load_cached_activities
+from .workouts import classify_all, ftp_from_work_laps
 
 
 @click.group()
 def cli():
-    """CyclingCoach - Analyze your Strava cycling data."""
-    pass
-
-
-@cli.command()
-def setup():
-    """Setup the application and authenticate with Strava."""
-    setup_dirs()
-    check_auth()
+    """CyclingCoach — analyze Strava rides and plan training. READ-ONLY."""
 
 
 @cli.command()
 def auth():
-    """Authenticate with Strava API."""
-    authenticate()
+    """Run the Strava OAuth flow (read-only scope) to populate config/.env."""
+    run_auth()
 
 
 @cli.command()
-@click.option('--days', default=7, help='Number of days to fetch activities for')
-@click.option('--activity_type', default=None, help='Type of activity to fetch (e.g., Ride, Run)')
-def fetch(days, activity_type):
-    """Fetch activities from Strava."""
-    click.echo(f"Fetching activities from the past {days} days...")
-    api = strava_api.StravaAPI()
-    activities = api.get_activities(days=days)
-    
-    if activities:
-        click.echo(f"Retrieved {len(activities)} activities")
-        df = api.parse_activities(activities)
-        if df is not None:
-            if activity_type:
-                df = df[df['type'] == activity_type]
-                click.echo(f"Filtered to {len(df)} {activity_type} activities")
-            
-            # Save to CSV
-            os.makedirs('data', exist_ok=True)
-            df.to_csv('data/activities.csv', index=False)
-            click.echo("Activities saved to data/activities.csv")
-            return df
-    
-    click.echo("No activities found.")
-    return None
+@click.option("--since", default="2025-01-01", show_default=True,
+              help="ISO date. Fetch activities after this date.")
+@click.option("--force", is_flag=True, help="Re-download streams and laps even if cached.")
+@click.option("--max", "max_items", type=int, default=None,
+              help="Limit number of items to download this run (for testing).")
+def fetch(since: str, force: bool, max_items: int | None):
+    """Fetch activities, streams, and laps from Strava into data/ (read-only)."""
+    since_dt = datetime.fromisoformat(since)
+    result = fetch_all(since=since_dt, force=force, max_items=max_items)
+    click.echo(json.dumps(result, indent=2))
+
+
+@cli.command("estimate-ftp")
+def estimate_ftp():
+    """Re-estimate FTP from cached rides (best work-lap + mean-max-power)."""
+    cfg = load_athlete()
+    activities = load_cached_activities()
+    workouts = classify_all(activities, cfg.ftp)
+    from_laps = ftp_from_work_laps(workouts)
+    summary = summarize(cfg)
+    from_mmp = summary.get("ftp_estimate", {})
+    click.echo("\nFTP estimates:")
+    click.echo(f"  Current (athlete.yaml): {int(cfg.ftp)} W "
+               f"({cfg.ftp / cfg.weight_kg:.2f} W/kg)")
+    click.echo(f"  From best work-lap:     {from_laps.get('ftp')} W "
+               f"({from_laps.get('method')})")
+    click.echo(f"  From mean-max-power:    {from_mmp.get('ftp')} W "
+               f"({from_mmp.get('method')})")
+    click.echo("\nIf these diverge from athlete.yaml by >5%, update `ftp_watts` in that file.")
 
 
 @cli.command()
-@click.option('--days', default=7, help='Number of days to analyze')
-@click.option('--activity_type', default='Ride', help='Type of activity to analyze (e.g., Ride, Run)')
-def basic(days, activity_type):
-    """Run basic analysis on activities."""
-    click.echo("\nRunning basic analysis...")
-    
-    # Make sure we have activities data
-    if not os.path.exists('data/activities.csv'):
-        fetch(days=days, activity_type=activity_type)
-    
-    analyzer_obj = analyzer.ActivityAnalyzer()
-    
-    if analyzer_obj.df is not None:
-        # Print summary statistics
-        if activity_type:
-            filtered_df = analyzer_obj.filter_activity_type(activity_type)
-            stats = analyzer_obj.summary_stats(filtered_df)
-        else:
-            stats = analyzer_obj.summary_stats()
-        
-        if stats:
-            click.echo(f"\n{activity_type} Activity Summary:")
-            for key, value in stats.items():
-                click.echo(f"{key}: {value:.2f}" if isinstance(value, float) else f"{key}: {value}")
-        
-        # Generate plots
-        analyzer_obj.plot_weekly_distance(activity_type=activity_type)
-        analyzer_obj.plot_heartrate_zones(activity_type=activity_type)
-        analyzer_obj.training_load_analysis(activity_type=activity_type)
-        
-        click.echo("\nBasic analysis completed. Visualizations saved to data/figures/")
-    else:
-        click.echo("No activities available for analysis.")
+def analyze():
+    """Print a one-shot summary of the cached data."""
+    cfg = load_athlete()
+    s = summarize(cfg)
+    if not s.get("rides"):
+        click.echo("No rides found in cache. Run `coach fetch` first.")
+        return
+    click.echo(f"\nRides: {s['rides']} ({s['date_range'][0]} → {s['date_range'][1]})\n")
+    for y, vals in sorted(s["per_year"].items()):
+        click.echo(f"  {y}: {vals['rides']} rides, {vals['hours']:.0f}h, "
+                   f"{vals['km']:.0f}km, {vals['elev_m']:.0f}m elev, TSS {vals['TSS']:.0f}")
+    click.echo("")
+    click.echo(f"Season MMP: {s['mmp_season']}")
+    click.echo(f"FTP estimate from MMP: {s['ftp_estimate']}")
 
 
 @cli.command()
-@click.option('--activity_id', default=None, help='Specific activity ID to analyze')
-@click.option('--days', default=7, help='Number of days to analyze')
-@click.option('--activity_type', default=None, help='Type of activity to analyze (e.g., Ride, Run)')
-@click.option('--all', is_flag=True, help='Process all activities in range')
-def detailed(activity_id, days, activity_type, all):
-    """Run detailed analysis on activities."""
-    click.echo("\nRunning detailed analysis...")
-    
-    detailed_analyzer = detailed_activity.DetailedActivityAnalyzer()
-    
-    if activity_id:
-        # Process a specific activity
-        click.echo(f"Processing detailed data for activity {activity_id}")
-        activity_data, streams_df = detailed_analyzer.process_activity_data(activity_id)
-        
-        if activity_data and streams_df is not None:
-            analysis = detailed_analyzer.analyze_streams(streams_df, activity_data)
-            if analysis:
-                # Save analysis to JSON
-                analysis_path = f'data/detailed/{activity_id}_analysis.json'
-                with open(analysis_path, 'w') as f:
-                    json.dump(analysis, f, cls=detailed_activity.NumpyEncoder)
-                click.echo(f"Analysis saved to {analysis_path}")
-            
-            # Generate visualizations
-            detailed_analyzer.generate_activity_visualizations(activity_id, activity_data.get('name', 'Activity'), streams_df)
-            click.echo(f"Detailed analysis for activity {activity_id} completed.")
-    else:
-        # Process multiple activities
-        activities_df = detailed_analyzer.get_activities(days=days, activity_type=activity_type)
-        
-        if activities_df is not None and len(activities_df) > 0:
-            click.echo(f"Found {len(activities_df)} activities to process")
-            
-            if all:
-                # Process all activities
-                for idx, row in activities_df.iterrows():
-                    activity_id = str(int(row['id']))
-                    click.echo(f"Processing activity {idx+1}/{len(activities_df)}: {activity_id} - {row['name']}")
-                    activity_data, streams_df = detailed_analyzer.process_activity_data(activity_id)
-                    
-                    if activity_data and streams_df is not None:
-                        analysis = detailed_analyzer.analyze_streams(streams_df, activity_data)
-                        if analysis:
-                            # Save analysis to JSON
-                            analysis_path = f'data/detailed/{activity_id}_analysis.json'
-                            with open(analysis_path, 'w') as f:
-                                json.dump(analysis, f, cls=detailed_activity.NumpyEncoder)
-                            click.echo(f"Analysis saved to {analysis_path}")
-                        
-                        # Generate visualizations
-                        detailed_analyzer.generate_activity_visualizations(activity_id, row['name'], streams_df)
-                
-                click.echo("Detailed analysis for all activities completed.")
-            else:
-                # Just list activities
-                click.echo("\nAvailable activities:")
-                for idx, row in activities_df.iterrows():
-                    click.echo(f"{idx+1}. {row['name']} ({row['type']}) - {row['start_date_local']} - ID: {int(row['id'])}")
-                
-                click.echo("\nTo analyze a specific activity, use: coach detailed --activity_id <ID>")
-                click.echo("To analyze all activities in range, use: coach detailed --all")
-        else:
-            click.echo("No activities found")
+def insights():
+    """Print a narrative assessment — what's going well, what's not, YoY compare."""
+    import pandas as pd
+    from datetime import date as _date
+    cfg = load_athlete()
+    rides_df, _ = build_ride_frame(cfg)
+    if rides_df.empty:
+        click.echo("No rides in cache. Run `coach fetch` first.")
+        return
+    start = rides_df["date"].min()
+    end = pd.Timestamp(_date.today())
+    daily = daily_tss(rides_df, start, end)
+    load = ctl_atl_tsb(daily)
+    workouts_df = classify_all(load_cached_activities(), cfg.ftp)
+    findings = build_findings(cfg, rides_df, load, workouts_df)
+    badge = {"good": "✓", "meh": "~", "bad": "!", "info": "·"}
+    for f in findings:
+        click.echo(f"{badge[f.severity]} [{f.severity.upper():4s}] {f.headline}")
+        if f.evidence:
+            for line in f.evidence.split("  ·  "):
+                click.echo(f"            {line}")
+        click.echo("")
 
 
 @cli.command()
-@click.option('--days', default=7, help='Number of days to analyze')
-@click.option('--activity_type', default='Ride', help='Type of activity to analyze (e.g., Ride, Run)')
-def all(days, activity_type):
-    """Run all analyses on activities (fetch, basic, detailed)."""
-    click.echo(f"Running complete analysis for the past {days} days...")
-    
-    # First, fetch the latest activities
-    fetch.callback(days=days, activity_type=activity_type)
-    
-    # Run basic analysis
-    basic.callback(days=days, activity_type=activity_type)
-    
-    # Run detailed analysis on all activities
-    detailed.callback(days=days, activity_type=activity_type, activity_id=None, all=True)
-    
-    click.echo("\nComplete analysis finished! All results saved to data/ directory.")
+def report():
+    """Build the full HTML progression report at data/report/progression.html."""
+    cfg = load_athlete()
+    path = build_report(cfg)
+    click.echo(f"Report written: {path}")
+
+
+@cli.command()
+@click.option("--out", "out_path", default="training_plan.md", show_default=True)
+def plan(out_path: str):
+    """Generate a week-by-week training plan to training_plan.md."""
+    cfg = load_athlete()
+    goal = primary_goal(cfg)
+    if goal is None:
+        click.echo("No goal found in athlete.yaml — add one under `goals:`")
+        return
+    weeks = build_plan(cfg)
+    md = plan_to_markdown(weeks, cfg)
+    Path(out_path).write_text(md)
+    click.echo(f"Plan written: {out_path}  ({len(weeks)} weeks up to {goal.date})")
+
+
+@cli.command()
+@click.option("--since", default="2025-01-01", show_default=True)
+def all(since: str):
+    """Run fetch, insights (stdout), and report end-to-end (no plan)."""
+    ctx = click.get_current_context()
+    ctx.invoke(fetch, since=since, force=False, max_items=None)
+    ctx.invoke(insights)
+    ctx.invoke(report)
 
 
 if __name__ == "__main__":
-    cli() 
+    cli()
